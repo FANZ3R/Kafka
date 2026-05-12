@@ -1,0 +1,106 @@
+version: '3.8'
+
+# Debezium CDC Infrastructure
+# Deploy on: same GCP VM as ClickHouse (34.136.105.102) or a dedicated VM
+# ClickHouse must be able to reach kafka at KAFKA_ADVERTISED_HOST_IP:9092
+#
+# Usage:
+#   cp .env.example .env        # fill in CDC_DB_PASSWORD
+#   docker-compose up -d
+#   docker-compose logs -f kafka-connect
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.3
+    container_name: vipani-zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      - zookeeper-data:/var/lib/zookeeper/data
+      - zookeeper-logs:/var/lib/zookeeper/log
+    ports:
+      - "2181:2181"
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.3
+    container_name: vipani-kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"       # internal (docker network)
+      - "29092:29092"     # external (host access, for ClickHouse Kafka engine)
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+
+      # Internal listener (used by Kafka Connect container)
+      # External listener (used by ClickHouse Kafka engine from outside Docker)
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://${KAFKA_ADVERTISED_HOST_IP:-localhost}:29092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:29092
+
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 3
+
+      # Retention: 7 days or 20 GB (covers any ClickHouse downtime window)
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_RETENTION_BYTES: 21474836480
+      KAFKA_LOG_SEGMENT_BYTES: 1073741824
+
+      KAFKA_JVM_PERFORMANCE_OPTS: "-Xmx1g -Xms512m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+  kafka-connect:
+    image: debezium/connect:2.5
+    container_name: vipani-kafka-connect
+    restart: unless-stopped
+    depends_on:
+      - kafka
+    ports:
+      - "8083:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: vipani-connect-cluster-1
+      CONFIG_STORAGE_TOPIC: _vipani_connect_configs
+      OFFSET_STORAGE_TOPIC: _vipani_connect_offsets
+      STATUS_STORAGE_TOPIC: _vipani_connect_statuses
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+
+      # JSON converters (no schema registry needed)
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+
+      # Pass CDC DB password into connector via env
+      CDC_DB_PASSWORD: ${CDC_DB_PASSWORD}
+    volumes:
+      - ./debezium:/debezium/config
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: vipani-kafka-ui
+    restart: unless-stopped
+    depends_on:
+      - kafka
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: vipani-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: debezium
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://kafka-connect:8083
+
+volumes:
+  zookeeper-data:
+  zookeeper-logs:
+  kafka-data:

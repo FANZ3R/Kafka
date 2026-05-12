@@ -1,0 +1,21 @@
+# schema_monitor configuration
+# Fill in your SMTP credentials before running schema_monitor.py
+
+postgres:
+  host:   "34.93.93.62"
+  port:   5718
+  dbname: "bluet_devpy_rel_feb26"
+  user:   "postgres2"
+  # Store password as env var and reference here, or fill in directly (not for prod)
+  password: "YfG5mnshpDFhF969"
+
+email:
+  smtp_host:     "smtp.gmail.com"
+  smtp_port:     587
+  smtp_user:     "abhik.b@vipani.ai"
+  # Use a Gmail App Password (not your account password) — enable 2FA first:
+  # https://myaccount.google.com/apppasswords
+  smtp_password: "REPLACE_WITH_APP_PASSWORD"
+  from_addr:     "abhik.b@vipani.ai"
+  to_addrs:
+    - "abhik.b@vipani.ai"
